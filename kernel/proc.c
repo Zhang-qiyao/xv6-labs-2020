@@ -6,6 +6,8 @@
 #include "proc.h"
 #include "defs.h"
 
+void procnum(uint64 *);
+
 struct cpu cpus[NCPU];
 
 struct proc proc[NPROC];
@@ -309,6 +311,9 @@ fork(void)
   np->cwd = idup(p->cwd);
 
   safestrcpy(np->name, p->name, sizeof(p->name));
+
+  // Copy the trace mask from the parent process to the child process
+  np->trace_mask = p->trace_mask;
 
   pid = np->pid;
 
@@ -679,5 +684,16 @@ procdump(void)
       state = "???";
     printf("%d %s %s", p->pid, state, p->name);
     printf("\n");
+  }
+}
+
+void
+procnum(uint64 *dst)
+{
+  *dst = 0;
+  struct proc *p;
+  for (p = proc; p < &proc[NPROC]; p++) {
+    if (p->state != UNUSED)
+      (*dst)++;
   }
 }
