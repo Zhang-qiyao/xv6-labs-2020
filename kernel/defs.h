@@ -86,6 +86,7 @@ void            panic(char*) __attribute__((noreturn));
 void            printfinit(void);
 
 // proc.c
+void            proc_freekernelpt(pagetable_t);
 int             cpuid(void);
 void            exit(int);
 int             fork(void);
@@ -158,8 +159,12 @@ void            uartputc_sync(int);
 int             uartgetc(void);
 
 // vm.c
+void            u2kvmcopy(pagetable_t, pagetable_t, uint64, uint64);
+void            uvmmap(pagetable_t, uint64, uint64, uint64, int);
 void            kvminit(void);
+pagetable_t     proc_kpt_init(void);
 void            kvminithart(void);
+void            proc_inithart(pagetable_t);
 uint64          kvmpa(uint64);
 void            kvmmap(uint64, uint64, uint64, int);
 int             mappages(pagetable_t, uint64, uint64, uint64, int);
@@ -178,6 +183,7 @@ uint64          walkaddr(pagetable_t, uint64);
 int             copyout(pagetable_t, uint64, char *, uint64);
 int             copyin(pagetable_t, char *, uint64, uint64);
 int             copyinstr(pagetable_t, char *, uint64, uint64);
+void            vmprint(pagetable_t);
 
 // plic.c
 void            plicinit(void);
@@ -223,3 +229,7 @@ int             sockread(struct sock *, uint64, int);
 int             sockwrite(struct sock *, uint64, int);
 void            sockrecvudp(struct mbuf*, uint32, uint16, uint16);
 #endif
+
+// vmcopyin.c
+int             copyin_new(pagetable_t, char *, uint64, uint64);
+int             copyinstr_new(pagetable_t, char *, uint64, uint64);
