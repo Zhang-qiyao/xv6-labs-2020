@@ -121,6 +121,9 @@ panic(char *s)
   printf("panic: ");
   printf(s);
   printf("\n");
+
+  backtrace();
+
   panicked = 1; // freeze uart output from other CPUs
   for(;;)
     ;
@@ -131,4 +134,19 @@ printfinit(void)
 {
   initlock(&pr.lock, "pr");
   pr.locking = 1;
+}
+
+void
+backtrace(void) {
+  printf("backtrace:\n");
+  // 读取当前帧指针(GCC编译器将当前正在执行的函数的帧指针保存在s0寄存器)
+  uint64 fp = r_fp();
+  //差值 ≠ PGSIZE 说明 fp 跑出当前栈页，循环终止。
+  while (PGROUNDUP(fp) - PGROUNDDOWN(fp) == PGSIZE) {
+    // 返回地址位于栈帧帧指针的固定偏移(-8)位置
+    uint64 ret_addr = *(uint64*)(fp - 8); //实验要求：把回溯地址打印出来
+    printf("%p\n", ret_addr);
+    // 保存的帧指针位于帧指针的固定偏移(-16)位置
+    fp = *(uint64*)(fp - 16);
+  }
 }

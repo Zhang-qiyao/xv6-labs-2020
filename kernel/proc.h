@@ -86,6 +86,13 @@ enum procstate { UNUSED, SLEEPING, RUNNABLE, RUNNING, ZOMBIE };
 struct proc {
   struct spinlock lock;
 
+  // alarm related (p->lock must be held when using these)
+  int alarm_interval;          // alarm period, 0 = off
+  void (*alarm_handler)();     // user-space handler
+  int ticks_count;             // ticks since last alarm
+  int is_alarming;             // 1 => handler is running
+  struct trapframe *alarm_trapframe; // saved user registers
+
   // p->lock must be held when using these:
   enum procstate state;        // Process state
   struct proc *parent;         // Parent process

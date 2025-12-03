@@ -12,6 +12,13 @@ int f(int x) {
 }
 
 void main(void) {
+  printf("dummy=%d %d\n", 0, 12345);   /* 12345 → a2 */
+  printf("x=%d y=%d", 3);
+  printf("\n");
   printf("%d %d\n", f(8)+1, 13);
+  printf("\n");
+  unsigned int i = 0x00646c72;
+  printf("H%x Wo%s", 57616, &i);
+  printf("\n");
   exit(0);
 }
