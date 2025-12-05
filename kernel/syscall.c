@@ -67,8 +67,30 @@ argint(int n, int *ip)
 int
 argaddr(int n, uint64 *ip)
 {
-  *ip = argraw(n);
-  return 0;
+  *ip = argraw(n);   // 先拿到用户虚拟地址
+  struct proc* p = myproc();
+
+  // 处理向系统调用传入lazy allocation地址的情况
+  if(walkaddr(p->pagetable, *ip) == 0) {   // 尚未映射才继续
+    //PGROUNDUP(sp)-1 把栈底（向下生长）排除掉
+    //上限用 p->sz 确保仅对堆区间进行映射，避免为栈下方空洞或非法高地址错误地分配物理页。
+    if(PGROUNDUP(p->trapframe->sp) - 1 < *ip && *ip < p->sz) {
+      //真正插页
+      char* pa = kalloc();
+      //正确处理内存不足:执行kalloc()失败，则终止当前进程。
+      if(pa == 0)
+        return -1;
+      memset(pa, 0, PGSIZE);
+      //映射到用户页表
+      if(mappages(p->pagetable, PGROUNDDOWN(*ip), PGSIZE, (uint64)pa, PTE_R | PTE_W | PTE_X | PTE_U) != 0) {
+        kfree(pa);
+        return -1;
+      }
+    } else {
+      return -1;
+    }
+  }
+  return 0;  // 原映射存在 或 已补映射 → 成功
 }
 
 // Fetch the nth word-sized system call argument as a null-terminated string.

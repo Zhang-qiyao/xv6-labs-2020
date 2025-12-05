@@ -67,7 +67,23 @@ usertrap(void)
     syscall();
   } else if((which_dev = devintr()) != 0){
     // ok
-  } else {
+  } else if(r_scause() == 13 || r_scause() == 15){
+    //发生页面错误，进行处理
+      uint64 fault_va = r_stval();  // 读取造成页面错误的虚拟地址
+      char* pa;                     // 分配的物理地址
+      if(PGROUNDUP(p->trapframe->sp) - 1 < fault_va && fault_va < p->sz &&
+        (pa = kalloc()) != 0) { //申请一页物理内存
+          memset(pa, 0, PGSIZE); //清零，防止信息泄漏
+          if(mappages(p->pagetable, PGROUNDDOWN(fault_va), PGSIZE, (uint64)pa, PTE_R | PTE_W | PTE_X | PTE_U) != 0) {
+            //映射失败 → 回滚并杀死进程
+            kfree(pa);
+            p->killed = 1;
+          }
+      } else {
+        // printf("usertrap(): out of memory!\n");
+        p->killed = 1;
+      }
+  }else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
     p->killed = 1;
