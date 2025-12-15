@@ -311,28 +311,45 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
+  //char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
       panic("uvmcopy: pte should exist");
     if((*pte & PTE_V) == 0)
       panic("uvmcopy: page not present");
-    pa = PTE2PA(*pte);
-    flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
-      goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
-      goto err;
+    pa = PTE2PA(*pte);          // 取得父进程物理地址
+    flags = PTE_FLAGS(*pte);    // 保存原权限位
+    // if((mem = kalloc()) == 0)
+    //   goto err;
+    // memmove(mem, (char*)pa, PGSIZE);
+    // 不再给子进程分配新物理页
+
+    // 只对可写页做COW标记
+    if(flags & PTE_W){
+      flags = (flags | PTE_F) & ~PTE_W;  // 清除写权限 → 只读
+      *pte = PA2PTE(pa) | flags;         // 更新父进程自己的PTE，保证父子对称
     }
+
+    // if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
+    //   kfree(mem);
+    //   goto err;
+    // }
+    /* 将“同一个”物理页映射到子进程页表；不再分配新内存 */
+    if(mappages(new, i, PGSIZE, pa, flags) != 0){
+      // 失败：回滚已映射部分；**0**表示不kfree页，因为它们只是引用
+      uvmunmap(new, 0, i / PGSIZE, 1);
+      return -1;
+    }
+
+    /* 每共享一次，引用计数+1；由kaddrefcnt内部检查合法性与原子性 */
+     kaddrefcnt((char*)pa);
   }
   return 0;
 
- err:
-  uvmunmap(new, 0, i / PGSIZE, 1);
-  return -1;
+//  err:
+//   uvmunmap(new, 0, i / PGSIZE, 1);
+//   return -1;
 }
 
 // mark a PTE invalid for user access.
@@ -359,6 +376,11 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
     pa0 = walkaddr(pagetable, va0);
+
+    if(cowpage(pagetable, va0) == 0) {
+      pa0 = (uint64)cowalloc(pagetable, va0);
+    }
+
     if(pa0 == 0)
       return -1;
     n = PGSIZE - (dstva - va0);
