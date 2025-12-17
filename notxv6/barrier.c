@@ -30,7 +30,27 @@ barrier()
   // Block until all threads have called barrier() and
   // then increment bstate.round.
   //
-  
+
+  /* 进入临界区，保护 bstate.nthread 与 bstate.round */
+  pthread_mutex_lock(&bstate.barrier_mutex);
+
+  /* 当前线程已到达，计数器加 1 */
+  bstate.nthread++;
+  if(bstate.nthread == nthread) {
+     /* 最后一个到达的线程负责：
+       1. 推进轮次
+       2. 重置计数器，供下一轮复用
+       3. 唤醒所有等待线程 */
+    bstate.round++;
+    bstate.nthread = 0;
+    pthread_cond_broadcast(&bstate.barrier_cond); // 唤醒睡在cond的所有线程
+  } else {
+    /* 非最后到达的线程在此睡眠，直到被上述 broadcast 唤醒；
+       wait 内部会原子地释放 mutex，返回时重新获得 mutex */
+    pthread_cond_wait(&bstate.barrier_cond, &bstate.barrier_mutex);
+  }
+  /* 离开临界区，允许其他线程进入屏障或继续执行 */
+  pthread_mutex_unlock(&bstate.barrier_mutex);
 }
 
 static void *
