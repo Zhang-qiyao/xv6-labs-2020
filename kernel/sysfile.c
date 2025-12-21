@@ -322,6 +322,37 @@ sys_open(void)
     return -1;
   }
 
+  /* ===== 符号链接处理开始 ===== */
+   if(ip->type == T_SYMLINK && !(omode & O_NOFOLLOW)) {
+    /* 逐层跟随，最多 MAX_SYMLINK_DEPTH 层，防止循环 */
+    for(int i = 0; i < MAX_SYMLINK_DEPTH; ++i) {
+      /* 将当前符号链接 inode 中的目标路径读回内核缓冲区 path[] */
+      if(readi(ip, 0, (uint64)path, 0, MAXPATH) != MAXPATH) {
+        iunlockput(ip);
+        end_op();
+        return -1;            /* 读取失败则报错 */
+      }
+      iunlockput(ip);         /* 释放当前符号链接 inode */
+      /* 按读出的路径重新查找 inode */
+      ip = namei(path);
+      if(ip == 0) {
+        end_op();
+        return -1;            /* 目标路径不存在则报错 */
+      }
+      ilock(ip);              /* 对新 inode 加锁 */
+      /* 若已追到非符号链接，则停止跟随 */
+      if(ip->type != T_SYMLINK)
+        break;
+    }
+    /* 若循环结束后仍是符号链接，说明深度超限，返回错误 */
+    if(ip->type == T_SYMLINK) {
+      iunlockput(ip);
+      end_op();
+      return -1;
+    }
+  }
+  /* ===== 符号链接处理结束 ===== */
+
   if((f = filealloc()) == 0 || (fd = fdalloc(f)) < 0){
     if(f)
       fileclose(f);
@@ -483,4 +514,35 @@ sys_pipe(void)
     return -1;
   }
   return 0;
+}
+
+uint64
+sys_symlink(void) {
+  char target[MAXPATH], path[MAXPATH];
+  struct inode* ip_path;
+
+  // 从用户空间拷入目标路径和链接路径
+  if(argstr(0, target, MAXPATH) < 0 || argstr(1, path, MAXPATH) < 0) {
+    return -1;
+  }
+
+  begin_op();             // 开始一次事务，保证原子落盘
+  // 新建一个类型为 T_SYMLINK 的 inode，并已在父目录登记
+  ip_path = create(path, T_SYMLINK, 0, 0);
+  if(ip_path == 0) {
+    end_op();
+    return -1;
+  }
+
+  // 把 target 字符串写入 inode 数据块，作为后续跟随的依据
+  // 固定写 MAXPATH 字节，含结尾 '\0'
+  if(writei(ip_path, 0, (uint64)target, 0, MAXPATH) < MAXPATH) {
+    iunlockput(ip_path);    // 失败时释放 inode 并回滚引用
+    end_op();
+    return -1;              //失败--返回-1
+  }
+
+  iunlockput(ip_path);
+  end_op();             // 提交事务
+  return 0;             // 符号链接创建成功--返回0
 }

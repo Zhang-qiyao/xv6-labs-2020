@@ -380,14 +380,14 @@ bmap(struct inode *ip, uint bn)
   uint addr, *a;
   struct buf *bp;
 
-  if(bn < NDIRECT){
+  if(bn < NDIRECT){                       // 直接块
     if((addr = ip->addrs[bn]) == 0)
       ip->addrs[bn] = addr = balloc(ip->dev);
     return addr;
   }
   bn -= NDIRECT;
 
-  if(bn < NINDIRECT){
+  if(bn < NINDIRECT){                     // 一级间接
     // Load indirect block, allocating if necessary.
     if((addr = ip->addrs[NDIRECT]) == 0)
       ip->addrs[NDIRECT] = addr = balloc(ip->dev);
@@ -399,6 +399,34 @@ bmap(struct inode *ip, uint bn)
     }
     brelse(bp);
     return addr;
+  }
+  bn -= NINDIRECT;   // 剩余区间 0~65535
+
+  // 65536 块以内都能处理
+  if(bn < NDINDIRECT) {                      // 二级间接
+    int level2_idx = bn / NADDR_PER_BLOCK;   // 在二级间接块里的序号
+    int level1_idx = bn % NADDR_PER_BLOCK;   // 在一级间接块里的序号
+    /* 读二级间接块（addrs[12]） */
+    if((addr = ip->addrs[NDIRECT + 1]) == 0) // 二级间接块本身是否存在
+      ip->addrs[NDIRECT + 1] = addr = balloc(ip->dev);
+    bp = bread(ip->dev, addr);               // 读二级间接块
+    a = (uint*)bp->data;                     // 看成 256 个 uint 指针
+
+    /* 读对应的一级间接块 */
+    if((addr = a[level2_idx]) == 0) {        // 该一级间接块是否存在
+      a[level2_idx] = addr = balloc(ip->dev);
+      log_write(bp);                         // 二级间接块被改了，记日志
+    }
+    brelse(bp);                              // 二级间接块用完释放
+
+    bp = bread(ip->dev, addr);               // 再读那一级间接块
+    a = (uint*)bp->data;
+    if((addr = a[level1_idx]) == 0) {        // 真正的数据块是否存在
+      a[level1_idx] = addr = balloc(ip->dev);
+      log_write(bp);                         // 一级间接块被改了，记日志
+    }
+    brelse(bp);
+    return addr;                             // 返回数据块磁盘号
   }
 
   panic("bmap: out of range");
@@ -413,6 +441,7 @@ itrunc(struct inode *ip)
   struct buf *bp;
   uint *a;
 
+  /* ---- 释放 11 个直接块（文件第 0~10 块）---- */
   for(i = 0; i < NDIRECT; i++){
     if(ip->addrs[i]){
       bfree(ip->dev, ip->addrs[i]);
@@ -420,6 +449,7 @@ itrunc(struct inode *ip)
     }
   }
 
+  /* ---- 释放一级间接块及其 256 个数据块（文件第 11~266 块）---- */
   if(ip->addrs[NDIRECT]){
     bp = bread(ip->dev, ip->addrs[NDIRECT]);
     a = (uint*)bp->data;
@@ -432,6 +462,31 @@ itrunc(struct inode *ip)
     ip->addrs[NDIRECT] = 0;
   }
 
+  struct buf* bp1;       // 临时再拿一个缓冲区描述符
+  uint* a1;              // 指向“一级间接块”的内存视图
+
+  /* 释放二级间接块（文件第 267~65802 块） */
+  if(ip->addrs[NDIRECT + 1]) {                    // 若二级间接块指针（addrs[12]）存在
+    bp = bread(ip->dev, ip->addrs[NDIRECT + 1]);  // 读二级间接块
+    a = (uint*)bp->data;                          // 看成 uint[256] 数组，每项指向一个一级间接块
+    for(i = 0; i < NADDR_PER_BLOCK; i++) {
+      if(a[i]) {                                  // 如果二级间接块里第 i 项非 0
+        bp1 = bread(ip->dev, a[i]);               // 再读这一级间接块
+        a1 = (uint*)bp1->data;                    // 看成 uint[256] 数组，每项指向一个数据块
+        for(j = 0; j < NADDR_PER_BLOCK; j++) {
+          if(a1[j])                               // 遍历 256 个数据块指针
+            bfree(ip->dev, a1[j]);                // 释放真正的数据块
+        }
+        brelse(bp1);                              // 释放这一级间接块的缓冲区
+        bfree(ip->dev, a[i]);                     // 释放这一级间接块本身
+      }
+    }
+    brelse(bp);                                   // 释放二级间接块的缓冲区
+    bfree(ip->dev, ip->addrs[NDIRECT + 1]);       // 最后释放二级间接块自己
+    ip->addrs[NDIRECT + 1] = 0;                   // 指针清 0
+  }
+
+  /* ---- 收尾 ---- */
   ip->size = 0;
   iupdate(ip);
 }
