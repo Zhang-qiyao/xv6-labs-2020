@@ -2,6 +2,8 @@ struct stat;
 struct rtcdate;
 
 // system calls
+void* mmap(void*, int, int, int, int, int);
+int munmap(void*, int);
 int fork(void);
 int exit(int) __attribute__((noreturn));
 int wait(int*);
